@@ -4,7 +4,7 @@ Measurement harness for the engine. Its job is to tell you whether an optimizati
 
 ```bash
 make bench        # full suite: kernels + bandwidth + engine E2E + PyTorch baseline (~3 min)
-make bench_quick  # 2 prompt lengths, 1 repeat, no PyTorch (~30 s)
+make bench_quick  # 2 prompt lengths, 1 repeat, no PyTorch, summary only (~30 s)
 ```
 
 Both targets build the engine with `BUILD=release` (`-O3 -DNDEBUG`, so asserts are off) into `bin/release/`. The default debug build in `bin/` keeps asserts on for tests. Real GPT-2 weights must be present in `bin/` (`make weights`).
@@ -17,7 +17,7 @@ Both targets build the engine with `BUILD=release` (`-O3 -DNDEBUG`, so asserts a
 | MatMul kernels | `kernel_bench.cpp` | `matMul2D_out` vs Accelerate `cblas_sgemm` (which uses AMX) at every GPT-2 projection shape, for M = 1 (decode), 32 and 128 (prefill). Reports ms, GFLOP/s, weight GB/s and max abs diff. |
 | Pointwise kernels | `kernel_bench.cpp` | LayerNorm, GELU, Softmax, Add at decode and prefill shapes (µs, GB/s). |
 | End-to-end | `e2e_bench.py` | Engine (through the C API) and PyTorch/HF GPT-2 on identical token IDs. Reports TTFT, prefill tok/s, decode ms/tok, avg busy cores, first (cold) call time, peak RSS, and the generated tokens. |
-| Orchestration | `run_bench.py` | Runs everything and records hardware (`sysctl`: P/E cores, caches, ISA features), commit and build. Derives the decode roofline and greedy agreement with PyTorch, then writes `results/<timestamp>-<commit>.json` and prints a markdown summary. |
+| Orchestration | `run_bench.py` | Runs everything and records hardware (`sysctl`: P/E cores, caches, ISA features), commit and build. Derives the decode roofline and greedy agreement with PyTorch, then prints a markdown summary. Full runs also write `results/<timestamp>-<commit>.json`; quick runs write no report. |
 
 ## Methodology notes
 

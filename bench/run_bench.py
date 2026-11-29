@@ -1,7 +1,8 @@
 """Benchmark orchestrator: kernels + memory bandwidth + engine E2E + PyTorch baseline.
 
-Writes a self-describing JSON report (hardware, commit, build flags, raw results, derived
-metrics) to bench/results/ and prints a markdown summary suitable for the README.
+Prints a markdown summary suitable for the README. Full runs also write a self-describing JSON
+report (hardware, commit, build flags, raw results, derived metrics) to bench/results/;
+--quick runs write no report.
 
 Usage (normally via `make bench` / `make bench_quick`, which build the release library first):
     python bench/run_bench.py [--quick] [--no-torch] [--no-kernels]
@@ -193,7 +194,7 @@ def markdown(report):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--quick", action="store_true", help="fewer prompt lengths/repeats; skips PyTorch")
+    ap.add_argument("--quick", action="store_true", help="fewer prompt lengths/repeats; skips PyTorch; writes no report")
     ap.add_argument("--no-torch", action="store_true")
     ap.add_argument("--no-kernels", action="store_true")
     ap.add_argument("--lib", default=os.path.join(REPO, "bin", "release", f"libengine.{LIB_EXT}"))
@@ -229,14 +230,17 @@ def main():
         report["torch"] = run_e2e("torch", args)
     derive(report)
 
+    print("\n" + markdown(report))
+
+    # Quick runs are throwaway sanity checks: print the summary only.
+    if args.quick:
+        return
+
     os.makedirs(args.out_dir, exist_ok=True)
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    suffix = "-quick" if args.quick else ""
-    path = os.path.join(args.out_dir, f"{stamp}-{report['build']['commit']}{suffix}.json")
+    path = os.path.join(args.out_dir, f"{stamp}-{report['build']['commit']}.json")
     with open(path, "w") as f:
         json.dump(report, f, indent=2)
-
-    print("\n" + markdown(report))
     print(f"\n[bench] report written to {os.path.relpath(path, REPO)}")
 
 
