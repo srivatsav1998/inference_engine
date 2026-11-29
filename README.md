@@ -34,8 +34,7 @@ GPT-2 124M is small enough to iterate on quickly, yet structurally a full decode
 ## Quickstart
 
 ```bash
-make weights          # export HuggingFace GPT-2 weights to bin/*.bin + *.json (needs scripts/requirements.txt)
-python scripts/get_gguf.py   # bin/gpt2-f32.gguf, which the engine loads (needs a llama.cpp checkout, see --help)
+make weights          # download & export HuggingFace GPT-2 weights into bin/ (see Platform Requirements)
 
 make check            # debug build + C++ unit tests (2,340 assertions) + synthetic E2E, C API contract and golden regression tests (~21 s)
 make test             # C++ unit tests only
@@ -191,6 +190,7 @@ Earlier pre-harness numbers (cold-start wall-clock over a few tokens, plus peak 
 - **OS:** macOS or Linux (AArch64). No third-party C++ libraries are needed.
 - **Compiler:** C++20 (Apple Clang 15+ or GCC 11+).
 - **Python:** 3.9+ with `scripts/requirements.txt` (PyTorch, Transformers, tiktoken, NumPy). PyTorch/Transformers are needed only for weight export, golden recording and the benchmark baseline.
+- **llama.cpp:** `make weights` uses its `convert_hf_to_gguf.py`. Check it out next to this repo, or set `LLAMA_CPP_DIR`.
 - **Benchmarks:** the Accelerate comparison is macOS-only and is skipped elsewhere.
 
 ## Design Notes

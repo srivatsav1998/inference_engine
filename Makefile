@@ -117,11 +117,14 @@ synthetic_weights:
 	@mkdir -p $(BIN_DIR)/synthetic
 	@$(PYTHON) scripts/generate_synthetic_weights.py --out-dir $(BIN_DIR)/synthetic
 
-# Generate full real weights from HuggingFace
+# Generate full real weights from HuggingFace: the GGUF file the engine loads, plus the raw
+# binary + offsets used by the golden tests. The GGUF step needs a llama.cpp checkout
+# (default ../llama.cpp, else set LLAMA_CPP_DIR).
 weights:
 	@mkdir -p $(BIN_DIR)
 	@echo "Exporting HuggingFace weights to $(BIN_DIR)..."
 	@$(PYTHON) scripts/convert_weights.py --out-dir $(BIN_DIR)
+	@$(PYTHON) scripts/get_gguf.py --out $(BIN_DIR)/gpt2-f32.gguf
 
 # Clean build artifacts (keeps model weights intact)
 clean:

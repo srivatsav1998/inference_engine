@@ -7,7 +7,7 @@ make bench        # full suite: kernels + bandwidth + engine E2E + PyTorch basel
 make bench_quick  # 2 prompt lengths, 1 repeat, no PyTorch, summary only (~30 s)
 ```
 
-Both targets build the engine with `BUILD=release` (`-O3 -DNDEBUG`, so asserts are off) into `bin/release/`. The default debug build in `bin/` keeps asserts on for tests. Real GPT-2 weights must be present in `bin/` (`make weights`).
+Both targets build the engine with `BUILD=release` (`-O3 -DNDEBUG`, so asserts are off) into `bin/release/`. The default debug build in `bin/` keeps asserts on for tests. Real GPT-2 weights must be present in `bin/` (`make weights`, which needs a llama.cpp checkout).
 
 ## What is measured
 

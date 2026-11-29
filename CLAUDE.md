@@ -25,9 +25,9 @@ Act as a senior systems reviewer of user-written code: cache-line bouncing / fal
 
 - `engine/core/` — model-agnostic primitives: `TensorView` (non-owning, shape + strides, zero-copy `horSplit`), `ArenaAllocator` (bump allocator, reset per token), `TaskQueue` (singleton thread pool), `ModelWeightsLoader` (`mmap` zero-copy weights).
 - `engine/ops/` — `mathOps` destination-passing kernels (`*_out`, with documented in-place aliasing contracts; NEON + multithreaded MatMul), `opType.hpp` (op vocabulary + POD attribute union), `operator.hpp` (polymorphic `Operator` hierarchy wrapping kernels).
-- `engine/models/` — GPT-2 specifics: weight structs (`GPT2Model.hpp`, `EMBEDDING_SIZE` still hardcoded), attention/MLP (`transformer.cpp`), `KVCache`, sampling helpers.
+- `engine/models/` — GPT-2 specifics: GGUF reader (`engineHelpers`), weight structs (`GPT2Model.hpp`, `EMBEDDING_SIZE` still hardcoded), attention/MLP (`transformer.cpp`), `KVCache`, sampling helpers.
 - `engine/engine.cpp` — hand-written prefill + autoregressive decode loop; `engineAPI.cpp` — C-linkage API built into `bin/libengine.dylib`.
-- `frontend/frontend.py` — `ctypes` + `tiktoken` wrapper. `scripts/` — weight export/verification.
+- `frontend/frontend.py` — `ctypes` + `tiktoken` wrapper. `scripts/` — weight export, GGUF conversion and verification.
 - `bench/` — benchmark suite: `kernel_bench.cpp` (bandwidth, MatMul vs Accelerate, pointwise kernels), `e2e_bench.py` (engine vs PyTorch), `run_bench.py` (orchestrator → `bench/results/*.json`). See `bench/README.md`.
 - `docs/` — design notes (e.g. DAG runtime / memory planner explorations), when present.
 
@@ -38,7 +38,7 @@ make check           # build + unit tests + synthetic E2E (~21s) — run before 
 make test            # C++ doctest unit tests only (tests/unit/)
 make test_synthetic  # synthetic greedy, API contract and golden regression (no downloads; what CI runs)
 make test_full       # real GPT-2 124M greedy and golden regression (needs real weights in bin/)
-make weights         # download & export HuggingFace GPT-2 weights
+make weights         # download & export HuggingFace GPT-2 weights (needs a llama.cpp checkout)
 make bench           # full benchmark suite (release build, ~3 min, needs real weights)
 make bench_quick     # quick benchmark (~30 s, no PyTorch baseline)
 ```

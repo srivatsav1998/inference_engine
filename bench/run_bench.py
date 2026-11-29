@@ -11,8 +11,10 @@ Usage (normally via `make bench` / `make bench_quick`, which build the release l
 import argparse
 import datetime as dt
 import json
+import math
 import os
 import platform
+import struct
 import subprocess
 import sys
 import tempfile
@@ -64,6 +66,48 @@ def build_info():
         "compiler": (sh(["g++", "--version"]) or "").splitlines()[0] if sh(["g++", "--version"]) else None,
         "build": "release: -std=c++20 -O3 -DNDEBUG",
     }
+
+
+def gguf_tensor_bytes(path):
+    """Bytes of tensor data in an F32 GGUF file, excluding the header and tokenizer metadata."""
+    scalar_sizes = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+    string_type, array_type, f32_tensor = 8, 9, 0
+
+    with open(path, "rb") as f:
+        def read(fmt):
+            return struct.unpack("<" + fmt, f.read(struct.calcsize("<" + fmt)))[0]
+
+        def skip_string():
+            length = read("Q")
+            f.seek(length, os.SEEK_CUR)
+
+        def skip_value(vtype):
+            if vtype == string_type:
+                skip_string()
+            elif vtype == array_type:
+                element_type, count = read("I"), read("Q")
+                for _ in range(count):
+                    skip_value(element_type)
+            else:
+                f.seek(scalar_sizes[vtype], os.SEEK_CUR)
+
+        if f.read(4) != b"GGUF":
+            raise SystemExit(f"{path} is not a GGUF file")
+        read("I")  # version
+        tensor_count, kv_count = read("Q"), read("Q")
+        for _ in range(kv_count):
+            skip_string()
+            skip_value(read("I"))
+
+        total = 0
+        for _ in range(tensor_count):
+            skip_string()
+            dims = [read("Q") for _ in range(read("I"))]
+            if read("I") != f32_tensor:
+                raise SystemExit(f"{path} has non-F32 tensors; the benchmark assumes fp32 weights")
+            read("Q")  # data offset
+            total += math.prod(dims) * 4
+    return total
 
 
 def run_e2e(backend, args):
@@ -209,7 +253,7 @@ def main():
     else:
         args.prompt_lens, args.decode_tokens, args.repeats = [8, 32, 128], 64, 3
 
-    weights = os.path.join(args.weights_dir, "model_weights.bin")
+    weights = os.path.join(args.weights_dir, "gpt2-f32.gguf")
     if not os.path.exists(weights):
         raise SystemExit(f"Real GPT-2 weights not found at {weights}; run `make weights` first.")
     if not os.path.exists(args.lib):
@@ -219,7 +263,7 @@ def main():
         "timestamp": dt.datetime.now().isoformat(timespec="seconds"),
         "hardware": hardware_info(),
         "build": build_info(),
-        "model": {"name": "gpt2 (124M)", "dtype": "float32", "weights_bytes": os.path.getsize(weights)},
+        "model": {"name": "gpt2 (124M)", "dtype": "float32", "weights_bytes": gguf_tensor_bytes(weights)},
         "config": {"prompt_lens": args.prompt_lens, "decode_tokens": args.decode_tokens,
                    "repeats": args.repeats, "quick": args.quick},
     }
