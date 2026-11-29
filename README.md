@@ -10,8 +10,8 @@ A from-scratch C++20 inference engine for GPT-2 124M, built to learn **how infer
 GPT-2 124M is small enough to iterate on quickly, yet structurally a full decoder-only transformer.
 
 **What the engine is today:**
-- **No ML-framework dependencies.** No BLAS, PyTorch or tensor library in the engine. The only third-party dependency is the header-only `nlohmann-json`, used to parse weight metadata.
-- **Weights are memory-mapped**, not copied. They are fp32 tensors exported from HuggingFace into one raw binary plus a JSON offset table (`scripts/convert_weights.py`).
+- **No ML-framework dependencies.** No BLAS, PyTorch, tensor library or other third-party library in the engine.
+- **Weights are memory-mapped**, not copied. They are fp32 tensors in a single GGUF file converted from HuggingFace with llama.cpp's converter (`scripts/get_gguf.py`), parsed by the engine's own reader.
 - **ARM64 only.** The MatMul kernel uses NEON intrinsics.
 - **Interface:** a C API (`libengine.dylib`) driven by a small Python frontend (`ctypes` + `tiktoken`).
 
@@ -23,7 +23,7 @@ GPT-2 124M is small enough to iterate on quickly, yet structurally a full decode
 | --- | --- |
 | `engine/core/` | `TensorView` (non-owning view with shape and strides; bounds checks are debug-only asserts), `ArenaAllocator` (bump allocator for activations, reset every generation step), `TaskQueue` (singleton thread pool built on a mutex and condition variables), `ModelWeightsLoader` (mmap) |
 | `engine/ops/` | `mathOps`: kernels that write into a caller-provided output buffer (`*_out`), with documented rules on when the output may alias an input. MatMul has two NEON fast paths and a scalar fallback, and is multithreaded across output rows; the other kernels are scalar. `opType.hpp` / `operator.hpp`: the operator vocabulary and a polymorphic `Operator` hierarchy, groundwork for the graph runtime. |
-| `engine/models/` | GPT-2 weight structs, attention/MLP blocks, `KVCache`, sampling (greedy, temperature, top-k, top-p) |
+| `engine/models/` | GGUF reader, GPT-2 weight structs, attention/MLP blocks, `KVCache`, sampling (greedy, temperature, top-k, top-p) |
 | `engine/engine.cpp`, `engineAPI.cpp` | Hand-written prefill + autoregressive decode loop; C-linkage API |
 | `frontend/`, `scripts/` | Python frontend; weight export, synthetic weight generation and verification |
 | `tests/` | doctest kernel and arena unit tests (including a MatMul sweep over shapes, transposes and strided layouts against a double-precision reference); synthetic and real-weight greedy-decoding E2E regression tests; golden regression test against HuggingFace outputs (`scripts/record_goldens.py` records them); C API contract test (input validation, buffer bounds) |
@@ -34,7 +34,8 @@ GPT-2 124M is small enough to iterate on quickly, yet structurally a full decode
 ## Quickstart
 
 ```bash
-make weights          # download & export HuggingFace GPT-2 weights into bin/ (needs scripts/requirements.txt)
+make weights          # export HuggingFace GPT-2 weights to bin/*.bin + *.json (needs scripts/requirements.txt)
+python scripts/get_gguf.py   # bin/gpt2-f32.gguf, which the engine loads (needs a llama.cpp checkout, see --help)
 
 make check            # debug build + C++ unit tests (2,340 assertions) + synthetic E2E, C API contract and golden regression tests (~21 s)
 make test             # C++ unit tests only
@@ -50,6 +51,8 @@ make bench_quick      # quick benchmark (~30 s, no PyTorch baseline)
 ---
 
 ## Benchmarks
+
+These results predate the GGUF loader, which made decode and prefill slower (Known Issue 11); they have not been re-measured.
 
 Release builds, measured on two machines. Methodology is in [`bench/README.md`](./bench/README.md). Each results link is a committed JSON file.
 
@@ -129,6 +132,7 @@ Earlier pre-harness numbers (cold-start wall-clock over a few tokens, plus peak 
 8. **Pointwise kernels reach only ≈1–4 GB/s.** They are scalar loops through `TensorView::operator()`. That costs well under 1 ms per decode step today, but it will show up as the MatMuls get faster.
 9. **The release build warns about unused variables** in `matMul2D_out` (`M`, `K_B`), because they are only used inside asserts.
 10. **`matMul2D_out` gives wrong results for a column-strided output** (`O.stride()[1] != 1`) in the non-transposed fast path. That path checks only `B`'s column stride, but stores 4 adjacent floats into `O`. No caller in the engine passes such an output today; the unit-test sweep excludes that layout until the kernel handles it.
+11. **The linear projections run on the scalar MatMul path.** GGUF stores their weights as `[out, in]`, and the loader exposes them as transposed views with a column stride of `in`. The NEON fast path needs a column stride of 1, so QKV, attention output and both MLP MatMuls fall back to the general scalar loop. The slowdown has not been benchmarked yet.
 
 ---
 
@@ -184,9 +188,9 @@ Earlier pre-harness numbers (cold-start wall-clock over a few tokens, plus peak 
 
 ## Platform Requirements
 - **Architecture:** ARM64 / AArch64 only (Apple Silicon or Linux AArch64). The kernels use `<arm_neon.h>` and will not compile on x86_64 without porting.
-- **OS:** macOS or Linux (AArch64). Install `nlohmann-json` via Homebrew (`brew install nlohmann-json`) or apt (`nlohmann-json3-dev`).
+- **OS:** macOS or Linux (AArch64). No third-party C++ libraries are needed.
 - **Compiler:** C++20 (Apple Clang 15+ or GCC 11+).
-- **Python:** 3.9+ with `scripts/requirements.txt` (PyTorch, Transformers, tiktoken, NumPy). PyTorch/Transformers are needed only for weight export and the benchmark baseline.
+- **Python:** 3.9+ with `scripts/requirements.txt` (PyTorch, Transformers, tiktoken, NumPy). PyTorch/Transformers are needed only for weight export, golden recording and the benchmark baseline.
 - **Benchmarks:** the Accelerate comparison is macOS-only and is skipped elsewhere.
 
 ## Design Notes
