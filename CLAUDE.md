@@ -2,7 +2,7 @@
 
 ## Purpose of this project
 
-A from-scratch C++20 inference engine for GPT-2 124M (no ML-framework deps; header-only `nlohmann-json` only). The project exists for the user's **learning of how inference engines work**: the graph compile step and how it uses hardware information to bind operators to the best kernels, and the optimization strategies engines rely on — KV caching (prefix/paged), batching (continuous), speculative decoding, and quantization. Raw hardware performance is a means of evaluating those strategies, not the goal itself. The user writes the core engine themselves. Follow the tiered assistance model below strictly.
+A from-scratch C++20 inference engine for GPT-2 124M (no ML-framework or other third-party deps). The project exists for the user's **learning of how inference engines work**: the graph compile step and how it uses hardware information to bind operators to the best kernels, and the optimization strategies engines rely on — KV caching (prefix/paged), batching (continuous), speculative decoding, and quantization. Raw hardware performance is a means of evaluating those strategies, not the goal itself. The user writes the core engine themselves. Follow the tiered assistance model below strictly.
 
 ## Code Assistance Policy (Tiered Learning Model)
 

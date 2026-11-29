@@ -6,4 +6,3 @@
 -Iengine/ops
 -Iengine/models
 -Itests
--I/opt/homebrew/opt/nlohmann-json/include

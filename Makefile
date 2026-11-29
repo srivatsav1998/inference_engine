@@ -1,12 +1,6 @@
 CXX      := g++
 CXXFLAGS := -std=c++20 -Wall -Wextra -g -O3 -MMD -MP -fPIC
 
-# Portable nlohmann-json header discovery
-BREW_JSON_INC := $(shell brew --prefix nlohmann-json 2>/dev/null)/include
-ifneq ($(wildcard $(BREW_JSON_INC)),)
-    CXXFLAGS += -I$(BREW_JSON_INC)
-endif
-
 # Expose engine headers
 CXXFLAGS += -Iengine -Iengine/core -Iengine/ops -Iengine/models
 
