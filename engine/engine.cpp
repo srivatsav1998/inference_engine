@@ -32,9 +32,9 @@ TensorView embedTokens(std::vector<size_t> tokenIds, TensorView &wpe, TensorView
     return result;
 }
 
-Engine::Engine(const char *modelWeightsPath, const char *modelConfigPath) : loader_(modelWeightsPath)
+Engine::Engine(const char *modelWeightsPath) : loader_(modelWeightsPath)
 {
-    model_ = buildModel(loader_, modelConfigPath);
+    model_ = buildModel(loader_);
 }
 
 size_t Engine::stepArenaBytes(size_t rows, size_t contextLen) const

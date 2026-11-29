@@ -9,7 +9,7 @@
 class Engine
 {
 public:
-    Engine(const char *modelWeightsPath, const char *modelConfigPath);
+    Engine(const char *modelWeightsPath);
 
     // Writes the prompt followed by generated tokens into `response` (capacity: maxTokens) and
     // returns how many entries were written (<= maxTokens; fewer if <|endoftext|> is generated).

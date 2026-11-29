@@ -91,13 +91,19 @@ def write_eos_variant(src_dir, dst_dir, alias_token):
     """Copies the weights, setting the <|endoftext|> embedding row to 1.01x that of alias_token."""
     with open(os.path.join(src_dir, "model_offsets.json")) as f:
         wte = json.load(f)["wte.weight"]
-    for name in ("model_offsets.json", "model_weights.bin"):
-        shutil.copyfile(os.path.join(src_dir, name), os.path.join(dst_dir, name))
-    weights = np.memmap(os.path.join(dst_dir, "model_weights.bin"), dtype=np.float32, mode="r+")
     start, (vocab, dim) = wte["byte_offset"] // 4, wte["shape"]
-    table = weights[start:start + vocab * dim].reshape(vocab, dim)
+    first_row = np.fromfile(os.path.join(src_dir, "model_weights.bin"), np.float32, count=dim, offset=start * 4)
+
+    path = os.path.join(dst_dir, "gpt2-f32.gguf")
+    shutil.copyfile(os.path.join(src_dir, "gpt2-f32.gguf"), path)
+    # The token embedding table has the same bytes in both formats; locate it by its first row.
+    with open(path, "rb") as f:
+        offset = f.read().find(first_row.tobytes())
+    if offset < 0:
+        sys.exit(f"Error: token embedding table not found in {path}")
+    table = np.memmap(path, dtype=np.float32, mode="r+", offset=offset, shape=(vocab, dim))
     table[EOS] = table[alias_token] * np.float32(1.01)
-    weights.flush()
+    table.flush()
 
 
 def main():
@@ -109,7 +115,7 @@ def main():
         weights_dir, golden = os.path.join(REPO_ROOT, "bin"), "real.json"
     else:
         weights_dir, golden = os.path.join(REPO_ROOT, "bin", "synthetic_golden"), "synthetic.json"
-        if not os.path.exists(os.path.join(weights_dir, "model_weights.bin")):
+        if not os.path.exists(os.path.join(weights_dir, "gpt2-f32.gguf")):
             sys.path.insert(0, os.path.join(REPO_ROOT, "scripts"))
             from generate_synthetic_weights import generate_synthetic_weights
             generate_synthetic_weights(weights_dir, seed=42, varied_affine=True)

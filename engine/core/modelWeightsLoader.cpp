@@ -25,14 +25,14 @@ ModelWeightsLoader::ModelWeightsLoader(const char *filePath)
         throw std::logic_error("File is empty");
     }
 
-    file_memory = static_cast<float *>(mmap(
+    file_memory = mmap(
         nullptr,     // Let OS choose address
         sb.st_size,  // Length of the mapping
         PROT_READ,   // Read-only access
         MAP_PRIVATE, // Private copy-on-write
         fd,          // File descriptor
         0            // Offset (must be page-aligned)
-        ));
+        );
 
     if (file_memory == MAP_FAILED)
     {
@@ -56,7 +56,7 @@ ModelWeightsLoader::~ModelWeightsLoader()
     }
 }
 
-float *ModelWeightsLoader::operator*() const
+void *ModelWeightsLoader::operator*() const
 {
     return file_memory;
 }
