@@ -1,15 +1,12 @@
 #include "mathOps.hpp"
 
 #include "tensorView.hpp"
-#include "arenaAllocator.hpp"
 #include "taskQueue.hpp"
 
 #include <numbers>
 #include <arm_neon.h>
 
-//////////////// Accepts output Variants ////////////////
-
-void matMul2D_out(const TensorView &A, const TensorView &B, TensorView &O, bool transposeA, bool transposeB)
+void matMul2D_out(const TensorView &A, const TensorView &B, bool transposeA, bool transposeB, TensorView &O)
 {
     assert(O.get() != A.get() && O.get() != B.get() && "matMul2D_out: output buffer cannot alias input buffers");
 
@@ -38,6 +35,7 @@ void matMul2D_out(const TensorView &A, const TensorView &B, TensorView &O, bool 
     {
         if (!transposeA && !transposeB && B.stride()[1] == 1)
         {
+            // Matrix B is row major
             // Fast contiguous NEON path
             for (size_t i = startI; i < endI; ++i)
             {
@@ -277,8 +275,6 @@ void matMul2D_out(const TensorView &A, const TensorView &B, TensorView &O, bool 
     taskQueue.tasksCntCv_.wait(lck, [&taskQueue]
                                { return taskQueue.tasksCnt_.load() == 0; });
 }
-
-//////////////// General Variants ////////////////
 
 void add2D_out(const TensorView &A, const TensorView &B, TensorView &O)
 {

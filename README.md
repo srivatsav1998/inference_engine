@@ -36,7 +36,7 @@ GPT-2 124M is small enough to iterate on quickly, yet structurally a full decode
 ```bash
 make weights          # download & export HuggingFace GPT-2 weights into bin/ (see Platform Requirements)
 
-make check            # debug build + C++ unit tests (2,340 assertions) + synthetic E2E, C API contract and golden regression tests (~21 s)
+make check            # debug build + C++ unit tests (3,460 assertions) + synthetic E2E, C API contract and golden regression tests (~21 s)
 make test             # C++ unit tests only
 make test_synthetic   # synthetic-weight greedy, C API contract and golden regression tests (no downloads; what CI runs)
 make test_full        # real GPT-2 greedy and golden regression tests (needs bin/ weights)
@@ -130,7 +130,7 @@ Earlier pre-harness numbers (cold-start wall-clock over a few tokens, plus peak 
 7. **Model dimensions are hardcoded:** `EMBEDDING_SIZE 768`, 12 layers.
 8. **Pointwise kernels reach only ≈1–4 GB/s.** They are scalar loops through `TensorView::operator()`. That costs well under 1 ms per decode step today, but it will show up as the MatMuls get faster.
 9. **The release build warns about unused variables** in `matMul2D_out` (`M`, `K_B`), because they are only used inside asserts.
-10. **`matMul2D_out` gives wrong results for a column-strided output** (`O.stride()[1] != 1`) in the non-transposed fast path. That path checks only `B`'s column stride, but stores 4 adjacent floats into `O`. No caller in the engine passes such an output today; the unit-test sweep excludes that layout until the kernel handles it.
+10. **`matMul2D_out` gives wrong results for a column-strided output** (`O.stride()[1] != 1`) in the non-transposed fast path. That path checks only `B`'s column stride, but stores 4 adjacent floats into `O`. No caller in the engine passes such an output today; the unit-test sweeps include that layout and fail until the kernel handles it.
 11. **The linear projections run on the scalar MatMul path.** GGUF stores their weights as `[out, in]`, and the loader exposes them as transposed views with a column stride of `in`. The NEON fast path needs a column stride of 1, so QKV, attention output and both MLP MatMuls fall back to the general scalar loop. The slowdown has not been benchmarked yet.
 
 ---

@@ -44,7 +44,7 @@ public:
     void execute(const std::vector<const TensorView *> &inputs, TensorView &output) const override
     {
         assert(inputs.size() == 2 && "MatMulOp requires exactly 2 inputs (A, B)");
-        matMul2D_out(*inputs[0], *inputs[1], output, transposeA_, transposeB_);
+        matMul2D_out(*inputs[0], *inputs[1], transposeA_, transposeB_, output);
     }
 };
 

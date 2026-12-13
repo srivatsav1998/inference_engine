@@ -41,7 +41,7 @@ TEST_CASE("matMul2D & matMul2D_out: Matrix Multiplication")
 
         float c_data[4] = {0.0f};
         TensorView C(c_data, {2, 2}, 0);
-        matMul2D_out(A, B, C);
+        matMul2D_out(A, B, /*transposeA=*/false, /*transposeB=*/false, C);
         CHECK(C(0, 0) == doctest::Approx(29.0f).epsilon(1e-4f));
         CHECK(C(0, 1) == doctest::Approx(20.0f).epsilon(1e-4f));
         CHECK(C(1, 0) == doctest::Approx(20.0f).epsilon(1e-4f));
@@ -50,7 +50,7 @@ TEST_CASE("matMul2D & matMul2D_out: Matrix Multiplication")
         // Test matMul2D_out directly with pre-allocated tensor
         float out_data[4] = {0.0f};
         TensorView O(out_data, {2, 2}, 0);
-        matMul2D_out(A, B, O);
+        matMul2D_out(A, B, /*transposeA=*/false, /*transposeB=*/false, O);
 
         CHECK(O(0, 0) == doctest::Approx(29.0f).epsilon(1e-4f));
         CHECK(O(0, 1) == doctest::Approx(20.0f).epsilon(1e-4f));
@@ -74,7 +74,7 @@ TEST_CASE("matMul2D & matMul2D_out: Matrix Multiplication")
 
         float c_data[4] = {0.0f};
         TensorView C(c_data, {1, 4}, 0);
-        matMul2D_out(A, B, C);
+        matMul2D_out(A, B, /*transposeA=*/false, /*transposeB=*/false, C);
 
         // Expected dot products:
         // C(0, 0) = 1*1 + 2*0 + 3*1 + 4*0 = 4
@@ -115,7 +115,7 @@ TEST_CASE("matMul2D & matMul2D_out: Matrix Multiplication")
 
         std::vector<float> c_data(M * N, 0.0f);
         TensorView C(c_data.data(), {M, N}, 0);
-        matMul2D_out(A, B, C);
+        matMul2D_out(A, B, /*transposeA=*/false, /*transposeB=*/false, C);
 
         for (size_t i = 0; i < M; ++i) {
             for (size_t j = 0; j < N; ++j) {
@@ -141,7 +141,7 @@ TEST_CASE("matMul2D & matMul2D_out: Matrix Multiplication")
 
         float c_data[8] = {0.0f};
         TensorView C(c_data, {2, 4}, 0);
-        matMul2D_out(A, B, C, /*transposeA=*/false, /*transposeB=*/true);
+        matMul2D_out(A, B, /*transposeA=*/false, /*transposeB=*/true, C);
 
         for (size_t i = 0; i < 2; ++i) {
             for (size_t j = 0; j < 4; ++j) {
@@ -171,7 +171,7 @@ TEST_CASE("matMul2D & matMul2D_out: Matrix Multiplication")
 
         float c_data[8] = {0.0f};
         TensorView C(c_data, {2, 4}, 0);
-        matMul2D_out(A, B, C, /*transposeA=*/true, /*transposeB=*/false);
+        matMul2D_out(A, B, /*transposeA=*/true, /*transposeB=*/false, C);
 
         for (size_t i = 0; i < 2; ++i) {
             for (size_t j = 0; j < 4; ++j) {
@@ -202,7 +202,7 @@ TEST_CASE("matMul2D & matMul2D_out: Matrix Multiplication")
 
         float c_data[8] = {0.0f};
         TensorView C(c_data, {2, 4}, 0);
-        matMul2D_out(A, B, C, /*transposeA=*/true, /*transposeB=*/true);
+        matMul2D_out(A, B, /*transposeA=*/true, /*transposeB=*/true, C);
 
         for (size_t i = 0; i < 2; ++i) {
             for (size_t j = 0; j < 4; ++j) {
@@ -226,7 +226,7 @@ TEST_CASE("matMul2D & matMul2D_out: Matrix Multiplication")
 
         std::vector<float> c_data(M * N, 0.0f);
         TensorView C(c_data.data(), {M, N}, 0);
-        matMul2D_out(A, B, C);
+        matMul2D_out(A, B, /*transposeA=*/false, /*transposeB=*/false, C);
 
         // Dot product of row of 1.5s and col of 2.0s over K elements:
         // K * 1.5 * 2.0 = K * 3.0 = 384.0f
@@ -257,18 +257,44 @@ TEST_CASE("matMul2D & matMul2D_out: Matrix Multiplication")
 //     so out-of-bounds writes and writes into row padding are caught;
 //   - uses random, non-uniform data, so swapped rows/columns are caught;
 //   - sweeps K and N across the 16-wide / 4-wide / scalar-tail boundaries of
-//     the NEON loops, all transpose combinations, and three memory layouts
-//     (contiguous, padded rows like horSplit, column-strided -> general path).
+//     the NEON loops, all transpose combinations, and every kind of 2D stride pattern
+//     for A, B and O (see Layout).
+//
+// The layout of the stored matrix is varied independently of the transpose flags, so the
+// same logical multiplication is reached through every combination a kernel may dispatch on.
 namespace
 {
 constexpr float kCanary = -12345.678f;
 
 enum class Layout
 {
-    Contiguous,  // row stride = cols, col stride = 1
+    Contiguous,  // row-major: row stride = cols, col stride = 1
     PaddedRows,  // row stride = cols + 3, col stride = 1 (like a horSplit slice)
-    ColStrided,  // col stride = 2: not unit-stride, forces the general path
+    ColMajor,    // row stride = 1, col stride = rows (GGUF linear weights: zero-copy transpose)
+    PaddedCols,  // row stride = 1, col stride = rows + 3 (like a verSplit slice of ColMajor)
+    Strided,     // row stride = 2 * cols + 1, col stride = 2: neither dimension is unit-stride
 };
+
+constexpr Layout kAllLayouts[] = {Layout::Contiguous, Layout::PaddedRows, Layout::ColMajor,
+                                  Layout::PaddedCols, Layout::Strided};
+
+struct Strides
+{
+    size_t row, col;
+};
+
+Strides stridesFor(size_t r, size_t c, Layout layout)
+{
+    switch (layout)
+    {
+    case Layout::Contiguous: return {c, 1};
+    case Layout::PaddedRows: return {c + 3, 1};
+    case Layout::ColMajor: return {1, r};
+    case Layout::PaddedCols: return {1, r + 3};
+    case Layout::Strided: return {2 * c + 1, 2};
+    }
+    return {c, 1};
+}
 
 const char *layoutName(Layout l)
 {
@@ -276,7 +302,9 @@ const char *layoutName(Layout l)
     {
     case Layout::Contiguous: return "contiguous";
     case Layout::PaddedRows: return "padded-rows";
-    case Layout::ColStrided: return "col-strided";
+    case Layout::ColMajor: return "col-major";
+    case Layout::PaddedCols: return "padded-cols";
+    case Layout::Strided: return "strided";
     }
     return "?";
 }
@@ -290,8 +318,9 @@ struct GuardedMatrix
 
     GuardedMatrix(size_t r, size_t c, Layout layout) : rows(r), cols(c)
     {
-        colStride = (layout == Layout::ColStrided) ? 2 : 1;
-        rowStride = (layout == Layout::PaddedRows) ? c + 3 : (layout == Layout::ColStrided ? 2 * c + 1 : c);
+        const Strides st = stridesFor(r, c, layout);
+        rowStride = st.row;
+        colStride = st.col;
         size_t span = (r - 1) * rowStride + (c - 1) * colStride + 1;
         storage.assign(kGuard + span + kGuard, kCanary);
     }
@@ -349,7 +378,7 @@ MatMulCaseResult runMatMulCase(size_t M, size_t K, size_t N, bool tA, bool tB,
     O.fill(std::numeric_limits<float>::quiet_NaN());
 
     TensorView vA = A.view(), vB = B.view(), vO = O.view();
-    matMul2D_out(vA, vB, vO, tA, tB);
+    matMul2D_out(vA, vB, tA, tB, vO);
 
     double maxRelErr = 0.0;
     for (size_t i = 0; i < M; ++i)
@@ -415,17 +444,12 @@ TEST_CASE("matMul2D_out: shape/layout sweep vs reference (single-threaded, M <= 
     const size_t Ms[] = {1, 2, 3, 4};
     const size_t Ks[] = {1, 3, 4, 5, 8, 15, 16, 17, 20, 23, 37};
     const size_t Ns[] = {1, 2, 3, 4, 5, 7, 8, 16, 21};
-    const Layout inLayouts[] = {Layout::Contiguous, Layout::PaddedRows, Layout::ColStrided};
-    // Layout::ColStrided is deliberately excluded for the OUTPUT: the non-transposed NEON fast
-    // path checks only B's column stride and stores 4 adjacent floats, so a column-strided O
-    // gives wrong results (README Known Issues). Add it here once the kernel guards O's stride.
-    const Layout outLayouts[] = {Layout::Contiguous, Layout::PaddedRows};
 
     for (bool tA : {false, true})
         for (bool tB : {false, true})
-            for (Layout la : inLayouts)
-                for (Layout lb : inLayouts)
-                    for (Layout lo : outLayouts)
+            for (Layout la : kAllLayouts)
+                for (Layout lb : kAllLayouts)
+                    for (Layout lo : kAllLayouts)
                     {
                         std::string failure = sweepShapes(Ms, Ks, Ns, tA, tB, la, lb, lo, rng);
                         INFO(failure);
@@ -454,6 +478,104 @@ TEST_CASE("matMul2D_out: shape/layout sweep vs reference (multi-threaded, M > 4)
                     }
 }
 
+TEST_CASE("matMul2D_out: every layout, multi-threaded (M > 4)")
+{
+    // Threads split the output by rows. With a column-major O the rows interleave in memory,
+    // so a kernel that writes past its own elements corrupts another thread's rows.
+    std::mt19937 rng(91);
+    const size_t Ms[] = {5, 37};
+    const size_t Ks[] = {17, 64};
+    const size_t Ns[] = {7, 67};
+
+    for (bool tA : {false, true})
+        for (bool tB : {false, true})
+            for (Layout la : kAllLayouts)
+                for (Layout lb : kAllLayouts)
+                    for (Layout lo : kAllLayouts)
+                    {
+                        std::string failure = sweepShapes(Ms, Ks, Ns, tA, tB, la, lb, lo, rng);
+                        INFO(failure);
+                        CHECK(failure.empty());
+                    }
+}
+
+TEST_CASE("matMul2D_out: GPT-2 projection shapes with column-major weights")
+{
+    // The layout the GGUF loader produces for every linear weight, at the engine's sizes:
+    // QKV, attention output, MLP up and MLP down. M = 1 is decode, M > 1 is prefill.
+    std::mt19937 rng(7);
+    const size_t shapes[][2] = {{768, 2304}, {768, 768}, {768, 3072}, {3072, 768}};
+    const Layout rowLayouts[] = {Layout::Contiguous, Layout::PaddedRows};
+
+    for (const auto &shape : shapes)
+        for (size_t M : {1, 5, 17})
+            for (Layout la : rowLayouts)
+                for (Layout lo : rowLayouts)
+                {
+                    const size_t K = shape[0], N = shape[1];
+                    auto r = runMatMulCase(M, K, N, false, false, la, Layout::ColMajor, lo, rng);
+                    INFO("M=" << M << " K=" << K << " N=" << N << " A=" << layoutName(la)
+                              << " O=" << layoutName(lo));
+                    CHECK(r.maxRelErr <= 1e-4);
+                    CHECK((r.aIntact && r.bIntact && r.oIntact));
+                }
+}
+
+TEST_CASE("matMul2D_out: operands that are horSplit / verSplit slices of a larger matrix")
+{
+    // A slice starts in the middle of its parent's storage and keeps the parent's strides.
+    std::mt19937 rng(11);
+    const size_t K = 20, N = 21, pad = 5, r0 = 2, c0 = 3;
+    const Layout parentLayouts[] = {Layout::Contiguous, Layout::ColMajor};
+
+    auto slice = [&](GuardedMatrix &parent, size_t rows, size_t cols)
+    { return parent.view().verSplit(r0, r0 + rows).horSplit(c0, c0 + cols); };
+
+    for (size_t M : {1, 3, 9})
+        for (bool tA : {false, true})
+            for (bool tB : {false, true})
+                for (Layout la : parentLayouts)
+                    for (Layout lb : parentLayouts)
+                    {
+                        const size_t aRows = tA ? K : M, aCols = tA ? M : K;
+                        const size_t bRows = tB ? N : K, bCols = tB ? K : N;
+                        GuardedMatrix A(aRows + pad, aCols + pad, la);
+                        GuardedMatrix B(bRows + pad, bCols + pad, lb);
+                        GuardedMatrix O(M + pad, N + pad, Layout::Contiguous);
+                        A.fillRandom(rng);
+                        B.fillRandom(rng);
+                        O.fill(kCanary);
+
+                        TensorView vA = slice(A, aRows, aCols), vB = slice(B, bRows, bCols);
+                        TensorView vO = slice(O, M, N);
+                        matMul2D_out(vA, vB, tA, tB, vO);
+
+                        bool correct = true, untouched = true;
+                        for (size_t i = 0; i < M + pad; ++i)
+                            for (size_t n = 0; n < N + pad; ++n)
+                            {
+                                const bool inside = i >= r0 && i < r0 + M && n >= c0 && n < c0 + N;
+                                if (!inside)
+                                {
+                                    untouched = untouched && O.at(i, n) == kCanary;
+                                    continue;
+                                }
+                                double ref = 0.0;
+                                for (size_t k = 0; k < K; ++k)
+                                {
+                                    double a = tA ? A.at(r0 + k, c0 + i - r0) : A.at(i, c0 + k);
+                                    double b = tB ? B.at(r0 + n - c0, c0 + k) : B.at(r0 + k, n);
+                                    ref += a * b;
+                                }
+                                correct = correct && std::fabs(O.at(i, n) - ref) / (1.0 + std::fabs(ref)) <= 1e-4;
+                            }
+                        INFO("M=" << M << " transposeA=" << tA << " transposeB=" << tB
+                                  << " A=" << layoutName(la) << " B=" << layoutName(lb));
+                        CHECK(correct);
+                        CHECK(untouched);
+                    }
+}
+
 TEST_CASE("matMul2D_out: repeated calls into a reused (dirty) output buffer")
 {
     // Mirrors the engine: the arena is reset every step, so a kernel's output buffer
@@ -472,14 +594,14 @@ TEST_CASE("matMul2D_out: repeated calls into a reused (dirty) output buffer")
             TensorView vA = A.view(), vB = B.view(), vO = O.view();
 
             O.fill(0.0f);
-            matMul2D_out(vA, vB, vO, false, tB);
+            matMul2D_out(vA, vB, false, tB, vO);
             std::vector<float> first;
             for (size_t i = 0; i < M; ++i)
                 for (size_t n = 0; n < N; ++n)
                     first.push_back(O.at(i, n));
 
             O.fillRandom(rng); // stale garbage, as left behind by a previous step
-            matMul2D_out(vA, vB, vO, false, tB);
+            matMul2D_out(vA, vB, false, tB, vO);
 
             INFO("M=" << M << " transposeB=" << tB);
             size_t idx = 0;

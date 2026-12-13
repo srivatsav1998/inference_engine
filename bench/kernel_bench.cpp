@@ -186,7 +186,7 @@ MatMulResult benchMatMul(const MatMulCase &c)
 
     size_t idx = 0;
     double te = medianSeconds([&]
-                              { matMul2D_out(tA, tBs[idx++ % copies], tO, false, c.transposeB); });
+                              { matMul2D_out(tA, tBs[idx++ % copies], false, c.transposeB, tO); });
     r.engineMs = te * 1e3;
     r.engineGflops = flops / te / 1e9;
     r.engineWeightGBs = bBytes / te / 1e9;
@@ -208,7 +208,7 @@ MatMulResult benchMatMul(const MatMulCase &c)
     r.accelWeightGBs = bBytes / ta / 1e9;
 
     // Correctness sanity check on the same B
-    matMul2D_out(tA, tBs[0], tO, false, c.transposeB);
+    matMul2D_out(tA, tBs[0], false, c.transposeB, tO);
     sgemm(Bs[0].data(), Oref.data());
     double maxDiff = 0;
     for (size_t i = 0; i < O.size(); ++i)

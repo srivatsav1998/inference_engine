@@ -156,7 +156,7 @@ size_t Engine::infer(std::vector<size_t> &prompt, unsigned int *response, unsign
         // zero-copy [1, 768] view of the last row
         auto normX_last = normX.verSplit(normX.shape()[0] - 1, normX.shape()[0]);
 
-        matMul2D_out(normX_last, model_.wte_weight, result, /*transposeA=*/false, /*transposeB=*/true);
+        matMul2D_out(normX_last, model_.wte_weight, /*transposeA=*/false, /*transposeB=*/true, result);
 
         // extracting next word
         size_t token;
