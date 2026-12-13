@@ -3,6 +3,7 @@
 -Wextra
 -Iengine
 -Iengine/core
+-Iengine/file_reader
 -Iengine/ops
 -Iengine/models
 -Itests

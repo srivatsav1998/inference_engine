@@ -2,7 +2,7 @@ CXX      := g++
 CXXFLAGS := -std=c++20 -Wall -Wextra -g -O3 -MMD -MP -fPIC
 
 # Expose engine headers
-CXXFLAGS += -Iengine -Iengine/core -Iengine/ops -Iengine/models
+CXXFLAGS += -Iengine -Iengine/core -Iengine/ops -Iengine/models -Iengine/file_reader
 
 BIN_DIR  := bin
 
