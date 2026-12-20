@@ -25,7 +25,8 @@ Act as a senior systems reviewer of user-written code: cache-line bouncing / fal
 
 - `engine/core/` — model-agnostic primitives: `TensorView` (non-owning, shape + strides, zero-copy `horSplit`), `ArenaAllocator` (bump allocator, reset per token), `TaskQueue` (singleton thread pool), `ModelWeightsLoader` (`mmap` zero-copy weights).
 - `engine/ops/` — `mathOps` destination-passing kernels (`*_out`, with documented in-place aliasing contracts; NEON + multithreaded MatMul), `opType.hpp` (op vocabulary + POD attribute union), `operator.hpp` (polymorphic `Operator` hierarchy wrapping kernels).
-- `engine/models/` — GPT-2 specifics: GGUF reader (`engineHelpers`), weight structs (`GPT2Model.hpp`, `EMBEDDING_SIZE` still hardcoded), attention/MLP (`transformer.cpp`), `KVCache`, sampling helpers.
+- `engine/file_reader/` — `GGUFReader`: parses the mmap'd GGUF file and exposes each fp32 weight as a zero-copy `TensorView`.
+- `engine/models/` — GPT-2 specifics: `buildModel` (`engineHelpers`), weight structs (`GPT2Model.hpp`, `EMBEDDING_SIZE` still hardcoded), attention/MLP (`transformer.cpp`), `KVCache`, sampling helpers.
 - `engine/engine.cpp` — hand-written prefill + autoregressive decode loop; `engineAPI.cpp` — C-linkage API built into `bin/libengine.dylib`.
 - `frontend/frontend.py` — `ctypes` + `tiktoken` wrapper. `scripts/` — weight export, GGUF conversion and verification.
 - `bench/` — benchmark suite: `kernel_bench.cpp` (bandwidth, MatMul vs Accelerate, pointwise kernels), `e2e_bench.py` (engine vs PyTorch), `run_bench.py` (orchestrator → `bench/results/*.json`). See `bench/README.md`.
@@ -49,4 +50,4 @@ CI: GitHub Actions on macOS ARM64 (`.github/workflows/ci.yml`), skipped for mark
 
 ## Current milestone
 
-Engine foundation + benchmark suite are on `feature/engine-foundation-and-benchmarks` (to be merged to `main`). Next: **Phase 2 — graph compiler & runtime** on its own branch (graph data structures, hardcoded GPT-2 graph, hardware-aware kernel binding, static memory planner), followed by KV-caching strategies, batching, speculative decoding, and quantization. `README.md` holds the roadmap and a **Known Issues** list; keep both accurate — every claim in the docs should be true and, where it's about performance, backed by `bench/` results.
+Engine foundation, benchmark suite and the golden regression tests are on `main`. The GGUF loader (with stride-selected MatMul kernels) is on `feature/gguf_loader`, awaiting its PR. Next: **Phase 2 — graph compiler & runtime** on its own branch (graph data structures, hardcoded GPT-2 graph, hardware-aware kernel binding, static memory planner), followed by KV-caching strategies, batching, speculative decoding, and quantization. `README.md` holds the roadmap and a **Known Issues** list; keep both accurate — every claim in the docs should be true and, where it's about performance, backed by `bench/` results.
