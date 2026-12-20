@@ -18,9 +18,7 @@ def main():
         sys.exit(1)
 
     # Ensure synthetic weights exist
-    weights_bin = os.path.join(synthetic_dir, "model_weights.bin")
-    offsets_json = os.path.join(synthetic_dir, "model_offsets.json")
-    if not (os.path.exists(weights_bin) and os.path.exists(offsets_json)):
+    if not os.path.exists(os.path.join(synthetic_dir, "gpt2-f32.gguf")):
         print("Synthetic weights not found; generating on-the-fly...")
         sys.path.insert(0, os.path.join(repo_root, "scripts"))
         from generate_synthetic_weights import generate_synthetic_weights

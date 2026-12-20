@@ -8,7 +8,7 @@ class ArenaAllocator;
 
 // Matrix Multiplication: O = (A or A^T) * (B or B^T).
 // CONTRACT: Output buffer O MUST NOT alias input buffers A or B.
-void matMul2D_out(const TensorView &A, const TensorView &B, TensorView &O, bool transposeA = false, bool transposeB = false);
+void matMul2D_out(const TensorView &A, const TensorView &B, bool transposeA, bool transposeB, TensorView &O);
 
 // Element-wise Matrix Addition: O = A + B.
 // CONTRACT: Supports in-place aliasing (O.get() == A.get() or O.get() == B.get()) with identical strides.

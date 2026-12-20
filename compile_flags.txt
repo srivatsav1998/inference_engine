@@ -1,0 +1,9 @@
+-std=c++20
+-Wall
+-Wextra
+-Iengine
+-Iengine/core
+-Iengine/file_reader
+-Iengine/ops
+-Iengine/models
+-Itests

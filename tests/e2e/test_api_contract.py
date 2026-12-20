@@ -24,7 +24,7 @@ def load_engine():
     if not os.path.exists(lib_path):
         sys.exit(f"Error: shared library not found at {lib_path}; run 'make' first.")
 
-    if not os.path.exists(os.path.join(synthetic_dir, "model_weights.bin")):
+    if not os.path.exists(os.path.join(synthetic_dir, "gpt2-f32.gguf")):
         sys.path.insert(0, os.path.join(repo_root, "scripts"))
         from generate_synthetic_weights import generate_synthetic_weights
         generate_synthetic_weights(synthetic_dir, seed=42)

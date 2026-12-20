@@ -1,14 +1,8 @@
 CXX      := g++
 CXXFLAGS := -std=c++20 -Wall -Wextra -g -O3 -MMD -MP -fPIC
 
-# Portable nlohmann-json header discovery
-BREW_JSON_INC := $(shell brew --prefix nlohmann-json 2>/dev/null)/include
-ifneq ($(wildcard $(BREW_JSON_INC)),)
-    CXXFLAGS += -I$(BREW_JSON_INC)
-endif
-
 # Expose engine headers
-CXXFLAGS += -Iengine -Iengine/core -Iengine/ops -Iengine/models
+CXXFLAGS += -Iengine -Iengine/core -Iengine/ops -Iengine/models -Iengine/file_reader
 
 BIN_DIR  := bin
 
@@ -123,11 +117,14 @@ synthetic_weights:
 	@mkdir -p $(BIN_DIR)/synthetic
 	@$(PYTHON) scripts/generate_synthetic_weights.py --out-dir $(BIN_DIR)/synthetic
 
-# Generate full real weights from HuggingFace
+# Generate full real weights from HuggingFace: the GGUF file the engine loads, plus the raw
+# binary + offsets used by the golden tests. The GGUF step needs a llama.cpp checkout
+# (default ../llama.cpp, else set LLAMA_CPP_DIR).
 weights:
 	@mkdir -p $(BIN_DIR)
 	@echo "Exporting HuggingFace weights to $(BIN_DIR)..."
 	@$(PYTHON) scripts/convert_weights.py --out-dir $(BIN_DIR)
+	@$(PYTHON) scripts/get_gguf.py --out $(BIN_DIR)/gpt2-f32.gguf
 
 # Clean build artifacts (keeps model weights intact)
 clean:

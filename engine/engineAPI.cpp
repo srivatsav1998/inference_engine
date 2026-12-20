@@ -8,8 +8,7 @@
 #include <cstdlib>
 #include <string>
 
-constexpr const char *MODEL_WEIGHTS_FILE_NAME = "model_weights.bin";
-constexpr const char *MODEL_CONFIG_FILE_NAME = "model_offsets.json";
+constexpr const char *MODEL_WEIGHTS_FILE_NAME = "gpt2-f32.gguf";
 
 void *init_engine()
 {
@@ -20,12 +19,11 @@ void *init_engine()
     const char *engDir = std::getenv("ENGINE_BIN_DIR");
     std::string binDir = engDir ? std::string(engDir) : ".";
 
-    std::string weightsPath = binDir + "/" + MODEL_WEIGHTS_FILE_NAME;
-    std::string configPath = binDir + "/" + MODEL_CONFIG_FILE_NAME;
+    std::string ggufFilePath = binDir + "/" + MODEL_WEIGHTS_FILE_NAME;
 
     try
     {
-        enginePtr = new Engine(weightsPath.c_str(), configPath.c_str());
+        enginePtr = new Engine(ggufFilePath.c_str());
     }
     catch (std::exception &ex)
     {

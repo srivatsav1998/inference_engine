@@ -6,10 +6,10 @@ class ModelWeightsLoader
 public:
     ModelWeightsLoader(const char *filePath);
     ~ModelWeightsLoader();
-    float *operator*() const;
+    void *operator*() const;
 
 private:
     int fd;
-    float *file_memory = nullptr;
+    void *file_memory = nullptr;
     struct stat sb;
 };

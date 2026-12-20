@@ -1,7 +1,8 @@
 """Benchmark orchestrator: kernels + memory bandwidth + engine E2E + PyTorch baseline.
 
-Writes a self-describing JSON report (hardware, commit, build flags, raw results, derived
-metrics) to bench/results/ and prints a markdown summary suitable for the README.
+Prints a markdown summary suitable for the README. Full runs also write a self-describing JSON
+report (hardware, commit, build flags, raw results, derived metrics) to bench/results/;
+--quick runs write no report.
 
 Usage (normally via `make bench` / `make bench_quick`, which build the release library first):
     python bench/run_bench.py [--quick] [--no-torch] [--no-kernels]
@@ -10,8 +11,10 @@ Usage (normally via `make bench` / `make bench_quick`, which build the release l
 import argparse
 import datetime as dt
 import json
+import math
 import os
 import platform
+import struct
 import subprocess
 import sys
 import tempfile
@@ -63,6 +66,48 @@ def build_info():
         "compiler": (sh(["g++", "--version"]) or "").splitlines()[0] if sh(["g++", "--version"]) else None,
         "build": "release: -std=c++20 -O3 -DNDEBUG",
     }
+
+
+def gguf_tensor_bytes(path):
+    """Bytes of tensor data in an F32 GGUF file, excluding the header and tokenizer metadata."""
+    scalar_sizes = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+    string_type, array_type, f32_tensor = 8, 9, 0
+
+    with open(path, "rb") as f:
+        def read(fmt):
+            return struct.unpack("<" + fmt, f.read(struct.calcsize("<" + fmt)))[0]
+
+        def skip_string():
+            length = read("Q")
+            f.seek(length, os.SEEK_CUR)
+
+        def skip_value(vtype):
+            if vtype == string_type:
+                skip_string()
+            elif vtype == array_type:
+                element_type, count = read("I"), read("Q")
+                for _ in range(count):
+                    skip_value(element_type)
+            else:
+                f.seek(scalar_sizes[vtype], os.SEEK_CUR)
+
+        if f.read(4) != b"GGUF":
+            raise SystemExit(f"{path} is not a GGUF file")
+        read("I")  # version
+        tensor_count, kv_count = read("Q"), read("Q")
+        for _ in range(kv_count):
+            skip_string()
+            skip_value(read("I"))
+
+        total = 0
+        for _ in range(tensor_count):
+            skip_string()
+            dims = [read("Q") for _ in range(read("I"))]
+            if read("I") != f32_tensor:
+                raise SystemExit(f"{path} has non-F32 tensors; the benchmark assumes fp32 weights")
+            read("Q")  # data offset
+            total += math.prod(dims) * 4
+    return total
 
 
 def run_e2e(backend, args):
@@ -193,7 +238,7 @@ def markdown(report):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--quick", action="store_true", help="fewer prompt lengths/repeats; skips PyTorch")
+    ap.add_argument("--quick", action="store_true", help="fewer prompt lengths/repeats; skips PyTorch; writes no report")
     ap.add_argument("--no-torch", action="store_true")
     ap.add_argument("--no-kernels", action="store_true")
     ap.add_argument("--lib", default=os.path.join(REPO, "bin", "release", f"libengine.{LIB_EXT}"))
@@ -208,7 +253,7 @@ def main():
     else:
         args.prompt_lens, args.decode_tokens, args.repeats = [8, 32, 128], 64, 3
 
-    weights = os.path.join(args.weights_dir, "model_weights.bin")
+    weights = os.path.join(args.weights_dir, "gpt2-f32.gguf")
     if not os.path.exists(weights):
         raise SystemExit(f"Real GPT-2 weights not found at {weights}; run `make weights` first.")
     if not os.path.exists(args.lib):
@@ -218,7 +263,7 @@ def main():
         "timestamp": dt.datetime.now().isoformat(timespec="seconds"),
         "hardware": hardware_info(),
         "build": build_info(),
-        "model": {"name": "gpt2 (124M)", "dtype": "float32", "weights_bytes": os.path.getsize(weights)},
+        "model": {"name": "gpt2 (124M)", "dtype": "float32", "weights_bytes": gguf_tensor_bytes(weights)},
         "config": {"prompt_lens": args.prompt_lens, "decode_tokens": args.decode_tokens,
                    "repeats": args.repeats, "quick": args.quick},
     }
@@ -229,14 +274,17 @@ def main():
         report["torch"] = run_e2e("torch", args)
     derive(report)
 
+    print("\n" + markdown(report))
+
+    # Quick runs are throwaway sanity checks: print the summary only.
+    if args.quick:
+        return
+
     os.makedirs(args.out_dir, exist_ok=True)
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    suffix = "-quick" if args.quick else ""
-    path = os.path.join(args.out_dir, f"{stamp}-{report['build']['commit']}{suffix}.json")
+    path = os.path.join(args.out_dir, f"{stamp}-{report['build']['commit']}.json")
     with open(path, "w") as f:
         json.dump(report, f, indent=2)
-
-    print("\n" + markdown(report))
     print(f"\n[bench] report written to {os.path.relpath(path, REPO)}")
 
 

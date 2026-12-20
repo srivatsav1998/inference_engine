@@ -10,8 +10,8 @@ A from-scratch C++20 inference engine for GPT-2 124M, built to learn **how infer
 GPT-2 124M is small enough to iterate on quickly, yet structurally a full decoder-only transformer.
 
 **What the engine is today:**
-- **No ML-framework dependencies.** No BLAS, PyTorch or tensor library in the engine. The only third-party dependency is the header-only `nlohmann-json`, used to parse weight metadata.
-- **Weights are memory-mapped**, not copied. They are fp32 tensors exported from HuggingFace into one raw binary plus a JSON offset table (`scripts/convert_weights.py`).
+- **No ML-framework dependencies.** No BLAS, PyTorch, tensor library or other third-party library in the engine.
+- **Weights are memory-mapped**, not copied. They are fp32 tensors in a single GGUF file converted from HuggingFace with llama.cpp's converter (`scripts/get_gguf.py`), parsed by the engine's own reader.
 - **ARM64 only.** The MatMul kernel uses NEON intrinsics.
 - **Interface:** a C API (`libengine.dylib`) driven by a small Python frontend (`ctypes` + `tiktoken`).
 
@@ -22,7 +22,8 @@ GPT-2 124M is small enough to iterate on quickly, yet structurally a full decode
 | Module | Contents |
 | --- | --- |
 | `engine/core/` | `TensorView` (non-owning view with shape and strides; bounds checks are debug-only asserts), `ArenaAllocator` (bump allocator for activations, reset every generation step), `TaskQueue` (singleton thread pool built on a mutex and condition variables), `ModelWeightsLoader` (mmap) |
-| `engine/ops/` | `mathOps`: kernels that write into a caller-provided output buffer (`*_out`), with documented rules on when the output may alias an input. MatMul has two NEON fast paths and a scalar fallback, and is multithreaded across output rows; the other kernels are scalar. `opType.hpp` / `operator.hpp`: the operator vocabulary and a polymorphic `Operator` hierarchy, groundwork for the graph runtime. |
+| `engine/ops/` | `mathOps`: kernels that write into a caller-provided output buffer (`*_out`), with documented rules on when the output may alias an input. MatMul has three kernels (a NEON loop vectorized along N, a NEON dot-product loop vectorized along K, and a scalar fallback), chosen from the operands' strides, and is multithreaded across output rows; the other kernels are scalar. `opType.hpp` / `operator.hpp`: the operator vocabulary and a polymorphic `Operator` hierarchy, groundwork for the graph runtime. |
+| `engine/file_reader/` | `GGUFReader`: parses the GGUF header, metadata and tensor table from the mmap'd file and exposes each fp32 weight as a zero-copy `TensorView` |
 | `engine/models/` | GPT-2 weight structs, attention/MLP blocks, `KVCache`, sampling (greedy, temperature, top-k, top-p) |
 | `engine/engine.cpp`, `engineAPI.cpp` | Hand-written prefill + autoregressive decode loop; C-linkage API |
 | `frontend/`, `scripts/` | Python frontend; weight export, synthetic weight generation and verification |
@@ -34,9 +35,9 @@ GPT-2 124M is small enough to iterate on quickly, yet structurally a full decode
 ## Quickstart
 
 ```bash
-make weights          # download & export HuggingFace GPT-2 weights into bin/ (needs scripts/requirements.txt)
+make weights          # download & export HuggingFace GPT-2 weights into bin/ (see Platform Requirements)
 
-make check            # debug build + C++ unit tests (2,340 assertions) + synthetic E2E, C API contract and golden regression tests (~21 s)
+make check            # debug build + C++ unit tests (3,460 assertions) + synthetic E2E, C API contract and golden regression tests (~21 s)
 make test             # C++ unit tests only
 make test_synthetic   # synthetic-weight greedy, C API contract and golden regression tests (no downloads; what CI runs)
 make test_full        # real GPT-2 greedy and golden regression tests (needs bin/ weights)
@@ -50,6 +51,8 @@ make bench_quick      # quick benchmark (~30 s, no PyTorch baseline)
 ---
 
 ## Benchmarks
+
+The M2 numbers below were measured at `7845889`, before the GGUF loader and the stride-selected MatMul kernels; they have not been re-measured on the M2.
 
 Release builds, measured on two machines. Methodology is in [`bench/README.md`](./bench/README.md). Each results link is a committed JSON file.
 
@@ -84,34 +87,32 @@ Current state (`7845889`) at every prompt length:
 
 ### Mac Studio, Apple M1 Max (8P + 2E cores, 32 GB)
 
-Engine code identical to `7845889` (run at `88d6fc0`), same OS, compiler and PyTorch version as the latest M2 run. [Results JSON](./bench/results/20261127-171939-88d6fc0.json).
+Engine at `001c969`: GGUF weights and the stride-selected MatMul kernels. [Results JSON](./bench/results/20261220-132235-001c969.json).
 
 | Backend | Prompt | TTFT (ms) | Prefill tok/s | Decode ms/tok | Decode tok/s | Avg busy cores |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Engine | 8 | 43 | 184 | 14.7 | 68.2 | 1.1 |
-| Engine | 32 | 95 | 338 | 14.9 | 67.1 | 1.3 |
-| Engine | 128 | 403 | 318 | 15.7 | 63.9 | 2.0 |
-| PyTorch 2.15 (HF, CPU) | 8 | 25 | 316 | 26.4 | 37.9 | 1.1 |
-| PyTorch 2.15 (HF, CPU) | 32 | 37 | 868 | 26.9 | 37.1 | 1.1 |
-| PyTorch 2.15 (HF, CPU) | 128 | 50 | 2549 | 27.2 | 36.7 | 1.1 |
+| Engine | 8 | 31 | 260 | 11.2 | 89.3 | 1.1 |
+| Engine | 32 | 80 | 399 | 11.4 | 87.8 | 1.3 |
+| Engine | 128 | 321 | 399 | 12.2 | 82.0 | 1.9 |
+| PyTorch 2.15 (HF, CPU) | 8 | 25 | 314 | 26.5 | 37.7 | 1.1 |
+| PyTorch 2.15 (HF, CPU) | 32 | 37 | 877 | 26.8 | 37.2 | 1.1 |
+| PyTorch 2.15 (HF, CPU) | 128 | 50 | 2547 | 27.3 | 36.7 | 1.1 |
 
-Side by side:
+The two machines' memory systems, measured by the same harness:
 
 | Metric | M2 | M1 Max |
 | --- | ---: | ---: |
-| Read bandwidth, 1 thread (GB/s) | 62.3 | 61.1 |
-| Read bandwidth, P-core-count threads (GB/s) | 65.5 (4) | 118.9 (8) |
-| Read bandwidth, best measured (GB/s) | 65.5 | 124.1 |
+| Read bandwidth, 1 thread (GB/s) | 62.3 | 61.3 |
+| Read bandwidth, P-core-count threads (GB/s) | 65.5 (4) | 119.1 (8) |
+| Read bandwidth, best measured (GB/s) | 65.5 | 125.0 |
 | Decode floor (ms/token) | 7.6 | 4.0 |
-| Engine decode, prompt 8 (ms/token) | 14.0 | 14.7 |
-| Engine TTFT @128 (ms) | 450 | 403 |
-| LM head kernel, M = 128 (ms): engine / Accelerate | 196 / 13.0 | 91 / 7.1 |
 
-- **Decode does not benefit from the extra bandwidth.** Decode MatMuls run on one thread, and single-thread read bandwidth is about the same on both chips. The engine reaches 27% of the M1 Max floor, against 54% on the M2.
-- **Against PyTorch:** the engine generates ≈80% more tokens/s in decode, mostly because PyTorch decodes slower here than on the M2 (26.4 vs 17.7 ms/token; cause not investigated), while PyTorch's TTFT is lower at every prompt length (50 ms against 403 ms at 128 tokens).
+- **Against the last run before the GGUF loader** ([`88d6fc0`](./bench/results/20261127-171939-88d6fc0.json), engine code `7845889`): decode at prompt 8 went from 14.7 to 11.2 ms/token, and time to first token at 128 tokens from 403 to 321 ms. The cause of the improvement was not isolated; the projections now run the dot-product kernel at M = 1.
+- **Decode against the floor:** decode MatMuls run on one thread (Known Issue 1), and one thread reads at 61 GB/s against 125 GB/s for the best measured. The engine reaches 36% of the floor at prompt 8.
+- **Against PyTorch:** the engine generates 2.2–2.4× the tokens/s in decode, mostly because PyTorch decodes at 26–27 ms/token on this machine (cause not investigated), while PyTorch's TTFT is lower at every prompt length (50 ms against 321 ms at 128 tokens).
 - **Correctness:** the engine's greedy output matches PyTorch for all 65 generated tokens at every prompt length.
-- **Memory:** peak RSS is 626 MB for the engine and 911 MB for PyTorch.
-- **Kernel gap vs Accelerate:** at M = 1 the engine ranges from 1.5× slower to 1.4× faster. At M = 32 the projections and LM head are 2.4–3.7× slower, and at M = 128 they are 9–13× slower.
+- **Memory:** peak RSS is 628 MB for the engine and 908 MB for PyTorch.
+- **Kernel gap vs Accelerate:** at M = 1 the engine ranges from 1.4× slower to 1.4× faster. At M = 32 the projections and LM head are 2.4–3.8× slower, and at M = 128 they are 9–13× slower.
 
 Earlier pre-harness numbers (cold-start wall-clock over a few tokens, plus peak activation footprint) are kept in [PROTOTYPE_ARCHIVE.md](./PROTOTYPE_ARCHIVE.md#historical-measurements).
 
@@ -119,17 +120,15 @@ Earlier pre-harness numbers (cold-start wall-clock over a few tokens, plus peak 
 
 ## Known Issues
 
-1. **Decode MatMul runs on one thread.** `matMul2D_out` splits work across output rows and skips the thread pool when there are ≤ 4 rows. Decode has M = 1, so every decode MatMul is single-threaded (≈1 busy core above). How much this costs depends on the chip: on the M2 one thread already reads at close to the best measured bandwidth (62 of 66 GB/s), but on the M1 Max it reads at less than half of it (61 of 124 GB/s).
-2. **The transposed-B (dot-product) MatMul path re-streams `B` for every row.** At M > 1 it reads all of `B` once per row of `A`, which is costly whenever `B` doesn't fit in cache: the LM head kernel benchmark (154 MB `wte`) takes ≈196 ms at M = 128 on the M2, against ≈13 ms for Accelerate. The engine no longer hits this at M > 1 with a large `B`: the LM head now runs at M = 1, and the only other transposed-B call is the attention `Q·Kᵀ` score MatMul, whose `B` (`K`, at most 1024 × 64 floats per head) fits in cache.
+1. **Decode MatMul runs on one thread.** `matMul2D_out` splits work across output rows and skips the thread pool when there are ≤ 4 rows. Decode has M = 1, so every decode MatMul is single-threaded (≈1 busy core above). How much this costs depends on the chip: on the M2 one thread already reads at close to the best measured bandwidth (62 of 66 GB/s), but on the M1 Max it reads at less than half of it (61 of 125 GB/s).
+2. **The dot-product MatMul kernel re-streams `B` for every row.** At M > 1 it reads all of `B` once per row of `A`, which is costly whenever `B` doesn't fit in cache: the LM head kernel benchmark (154 MB `wte`) takes ≈89 ms at M = 128 on the M1 Max, against ≈7 ms for Accelerate. The engine's LM head runs at M = 1. The projections (weights of 2.4–9.4 MB) and the attention `Q·Kᵀ` also run this kernel; the projections are the 2.4–12.8× gap to Accelerate at M = 32–128 above.
 3. **The work split ignores P/E cores.** Rows are split into equal chunks across all cores and the call waits for every chunk, so a chunk scheduled on a slower efficiency core delays the whole call.
 4. **Activation memory grows quickly with prompt length.** The arena is sized exactly per request (`Engine::stepArenaBytes`), but nothing is freed between layers within a step. A 1023-token prompt needs ≈1.0 GB of arena (≈986 MB), of which ≈61% is attention scores (one `rows × contextLen` block per head per layer); logits are one row and negligible. A decode step needs ≈1.2 MB.
 5. **`TaskQueue` tracks completion with one global counter.** Two concurrent callers would each wait for the other's tasks as well, so the pool assumes a single caller at a time.
 6. **`LayerNormOp` stores `eps` and `SoftmaxOp` stores `axis`, but neither is passed to its kernel.**
 7. **Model dimensions are hardcoded:** `EMBEDDING_SIZE 768`, 12 layers.
 8. **Pointwise kernels reach only ≈1–4 GB/s.** They are scalar loops through `TensorView::operator()`. That costs well under 1 ms per decode step today, but it will show up as the MatMuls get faster.
-9. **The release build warns about unused variables** in `matMul2D_out` (`M`, `K_B`), because they are only used inside asserts.
-10. **`matMul2D_out` gives wrong results for a column-strided output** (`O.stride()[1] != 1`) in the non-transposed fast path. That path checks only `B`'s column stride, but stores 4 adjacent floats into `O`. No caller in the engine passes such an output today; the unit-test sweep excludes that layout until the kernel handles it.
-
+9. **The release build warns about an unused variable** in `matMul2D_out` (`K_B`), because it is only used inside an assert.
 ---
 
 ## Roadmap
@@ -140,6 +139,7 @@ Earlier pre-harness numbers (cold-start wall-clock over a few tokens, plus peak 
 - **Correctness & CI:** doctest kernel unit tests; synthetic E2E regression test in GitHub Actions (macOS ARM64); real-weight greedy regression test for local runs.
 - **Engine foundation:** kernels write into caller-provided output buffers with documented aliasing rules; module split into `core/`, `ops/` and `models/`; `OpType` vocabulary and `Operator` hierarchy.
 - **Measurement:** release build mode and benchmark suite (kernels, bandwidth, E2E vs PyTorch, roofline, greedy agreement).
+- **GGUF weights:** the engine reads fp32 weights from a GGUF file through its own reader (`engine/file_reader/`). MatMul picks one of three kernels from the operands' strides, so the GGUF layout (column-major linear weights) runs the dot-product kernel.
 
 ### Phase 2: Graph Compiler & Runtime *(next)*
 - [ ] Graph data structures (`graph/`): nodes, values, dependency tracking, topological ordering.
@@ -184,9 +184,10 @@ Earlier pre-harness numbers (cold-start wall-clock over a few tokens, plus peak 
 
 ## Platform Requirements
 - **Architecture:** ARM64 / AArch64 only (Apple Silicon or Linux AArch64). The kernels use `<arm_neon.h>` and will not compile on x86_64 without porting.
-- **OS:** macOS or Linux (AArch64). Install `nlohmann-json` via Homebrew (`brew install nlohmann-json`) or apt (`nlohmann-json3-dev`).
+- **OS:** macOS or Linux (AArch64). No third-party C++ libraries are needed.
 - **Compiler:** C++20 (Apple Clang 15+ or GCC 11+).
-- **Python:** 3.9+ with `scripts/requirements.txt` (PyTorch, Transformers, tiktoken, NumPy). PyTorch/Transformers are needed only for weight export and the benchmark baseline.
+- **Python:** 3.9+ with `scripts/requirements.txt` (PyTorch, Transformers, tiktoken, NumPy). PyTorch/Transformers are needed only for weight export, golden recording and the benchmark baseline.
+- **llama.cpp:** `make weights` uses its `convert_hf_to_gguf.py`. Check it out next to this repo, or set `LLAMA_CPP_DIR`.
 - **Benchmarks:** the Accelerate comparison is macOS-only and is skipped elsewhere.
 
 ## Design Notes

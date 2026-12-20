@@ -15,7 +15,7 @@ TensorView attentionScore(TensorView &Q, TensorView &K, ArenaAllocator &alloc)
     std::vector<size_t> output_shape{Q.shape()[0], K.shape()[0]};
     size_t bytesRequired = sizeof(float) * output_shape[0] * output_shape[1];
     TensorView out(alloc.alloc(bytesRequired), output_shape, 0);
-    matMul2D_out(Q, K, out, /*transposeA=*/false, /*transposeB=*/true);
+    matMul2D_out(Q, K, /*transposeA=*/false, /*transposeB=*/true, out);
 
     // we should perform an element wise division with sqrt(colSize)
     // here colSize is 64 -> sqrt(64) = 8
@@ -43,7 +43,7 @@ TensorView forwardAttention(TensorView &normX, TensorView &attnWeight, TensorVie
     std::vector<size_t> out_shape{normX.shape()[0], attnWeight.shape()[1]};
     size_t bytesRequired = sizeof(float) * out_shape[0] * out_shape[1];
     TensorView qkv(alloc.alloc(bytesRequired), out_shape, 0);
-    matMul2D_out(normX, attnWeight, qkv);
+    matMul2D_out(normX, attnWeight, /*transposeA=*/false, /*transposeB=*/false, qkv);
 
     // in-place bias add
     add1DTo2D_out(qkv, attnBias, qkv);
@@ -86,7 +86,7 @@ TensorView forwardAttention(TensorView &normX, TensorView &attnWeight, TensorVie
         // in-place softmax
         softmax_out(out, out);
 
-        matMul2D_out(out, Vh, Oh);
+        matMul2D_out(out, Vh, /*transposeA=*/false, /*transposeB=*/false, Oh);
     }
 
     out_shape[0] = O.shape()[0];
@@ -94,7 +94,7 @@ TensorView forwardAttention(TensorView &normX, TensorView &attnWeight, TensorVie
     bytesRequired = sizeof(float) * out_shape[0] * out_shape[1];
     TensorView outAttended(alloc.alloc(bytesRequired), out_shape, 0);
 
-    matMul2D_out(O, attnProjWeight, outAttended);
+    matMul2D_out(O, attnProjWeight, /*transposeA=*/false, /*transposeB=*/false, outAttended);
 
     // in-place projection bias add
     add1DTo2D_out(outAttended, attnProjBias, outAttended);
@@ -107,7 +107,7 @@ TensorView forwardMLP(TensorView &attn, TensorView &fcWeight, TensorView &fcBias
     std::vector<size_t> fc_shape{attn.shape()[0], fcWeight.shape()[1]};
     size_t fcBytes = sizeof(float) * fc_shape[0] * fc_shape[1];
     TensorView out(alloc.alloc(fcBytes), fc_shape, 0);
-    matMul2D_out(attn, fcWeight, out);
+    matMul2D_out(attn, fcWeight, /*transposeA=*/false, /*transposeB=*/false, out);
 
     // in-place bias add
     add1DTo2D_out(out, fcBias, out);
@@ -118,7 +118,7 @@ TensorView forwardMLP(TensorView &attn, TensorView &fcWeight, TensorView &fcBias
     std::vector<size_t> proj_shape{out.shape()[0], projWeight.shape()[1]};
     size_t projBytes = sizeof(float) * proj_shape[0] * proj_shape[1];
     TensorView outProj(alloc.alloc(projBytes), proj_shape, 0);
-    matMul2D_out(out, projWeight, outProj);
+    matMul2D_out(out, projWeight, /*transposeA=*/false, /*transposeB=*/false, outProj);
 
     // in-place projection bias add
     add1DTo2D_out(outProj, projBias, outProj);

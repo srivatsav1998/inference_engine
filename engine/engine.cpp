@@ -32,9 +32,9 @@ TensorView embedTokens(std::vector<size_t> tokenIds, TensorView &wpe, TensorView
     return result;
 }
 
-Engine::Engine(const char *modelWeightsPath, const char *modelConfigPath) : loader_(modelWeightsPath)
+Engine::Engine(const char *modelWeightsPath) : loader_(modelWeightsPath)
 {
-    model_ = buildModel(loader_, modelConfigPath);
+    model_ = buildModel(loader_);
 }
 
 size_t Engine::stepArenaBytes(size_t rows, size_t contextLen) const
@@ -156,7 +156,7 @@ size_t Engine::infer(std::vector<size_t> &prompt, unsigned int *response, unsign
         // zero-copy [1, 768] view of the last row
         auto normX_last = normX.verSplit(normX.shape()[0] - 1, normX.shape()[0]);
 
-        matMul2D_out(normX_last, model_.wte_weight, result, /*transposeA=*/false, /*transposeB=*/true);
+        matMul2D_out(normX_last, model_.wte_weight, /*transposeA=*/false, /*transposeB=*/true, result);
 
         // extracting next word
         size_t token;
